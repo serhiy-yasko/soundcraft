@@ -664,7 +664,10 @@ fn new_clip(e: &mut Engine, p: &Value) -> Result<Value> {
 fn note_add(e: &mut Engine, p: &Value) -> Result<Value> {
     let id = clip_id(p, "midi.note_add")?;
     let pitch = i64_or(p, "pitch", 60).clamp(0, 127);
-    let to_scale = p.get("to_scale").and_then(Value::as_bool).unwrap_or(false);
+    let to_scale = match p.get("to_scale") {
+        None | Some(Value::Null) => false,
+        Some(v) => v.as_bool().ok_or_else(|| bad("midi.note_add", "`to_scale` must be true or false"))?,
+    };
     let pitch = if to_scale { scale_for(e, id, "midi.note_add")?.clamp_midi(pitch) } else { pitch as u8 };
     let n = Note {
         pitch,
@@ -1488,6 +1491,13 @@ mod tests {
     }
 
     #[test]
+    fn copies_moved_by_scale_steps_leave_the_chord_in_place() {
+        let (mut e, clip) = c_major_chord();
+        e.execute("midi.notes_move", &json!({"clip": clip, "indices": [0, 1, 2], "ticks": 960, "scale_steps": 1, "copy": true})).unwrap();
+        assert_eq!(pitches(&mut e, clip), [60, 64, 67, 62, 65, 69], "C–E–G stays and its copy is D–F–A");
+    }
+
+    #[test]
     fn a_move_of_zero_scale_steps_keeps_an_off_scale_pitch() {
         let (mut e, clip) = c_major_chord();
         e.execute("midi.note_add", &json!({"clip": clip, "pitch": 61, "start_ticks": 960})).unwrap();
@@ -1501,6 +1511,7 @@ mod tests {
         let (mut e, clip) = c_major_chord();
         let both = json!({"clip": clip, "indices": [0], "semitones": 1, "scale_steps": 1});
         assert!(e.execute("midi.notes_move", &both).is_err());
+        assert!(e.execute("midi.note_add", &json!({"clip": clip, "pitch": 61, "to_scale": "yes"})).is_err());
         e.execute("midi.scale", &json!({"scale": "none"})).unwrap();
         assert!(e.execute("midi.notes_move", &json!({"clip": clip, "indices": [0], "scale_steps": 1})).is_err());
         assert!(e.execute("midi.note_add", &json!({"clip": clip, "pitch": 61, "to_scale": true})).is_err());
@@ -1521,15 +1532,18 @@ mod tests {
 
     #[test]
     fn snap_to_scale_is_saved_and_kept_by_undo() {
-        let (mut e, clip) = c_major_chord();
+        let (mut e, _) = c_major_chord();
         assert!(!midi_editor_scale_snap(e.session()));
         e.execute("midi.scale_snap", &json!({})).unwrap();
         assert!(midi_editor_scale_snap(e.session()));
         let back = Session::from_json(&e.session().to_json().unwrap()).unwrap();
         assert!(midi_editor_scale_snap(&back), "saved with the session");
-        e.execute("midi.notes_move", &json!({"clip": clip, "indices": [0], "semitones": 2})).unwrap();
+        // The notes were added before the toggle, so the session Undo goes back to has it off.
         assert!(e.undo());
-        assert!(midi_editor_scale_snap(e.session()), "undoing an edit keeps Snap to Scale");
+        assert!(midi_editor_scale_snap(e.session()), "undoing an edit keeps Snap to Scale on");
+        e.execute("midi.scale_snap", &json!({"on": false})).unwrap();
+        assert!(e.redo());
+        assert!(!midi_editor_scale_snap(e.session()), "redoing an edit keeps it off");
         let scale = e.execute("midi.scale", &json!({})).unwrap();
         let r = e.execute("midi.scale_snap", &json!({"on": true})).unwrap();
         assert_eq!((&r["scale"], &r["root"]), (&scale["scale"], &scale["root"]), "the reply names the scale as midi.scale does");

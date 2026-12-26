@@ -1,5 +1,5 @@
 use egui::accesskit::{Role, Toggled};
-use egui::{Event, Id, Key, Modifiers, Rect, pos2, vec2};
+use egui::{Event, Id, Key, Modifiers, Pos2, Rect, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
@@ -87,4 +87,36 @@ fn with_no_scale_the_toggle_is_disabled_and_up_moves_a_semitone() {
     assert!(h.get_by_label("Snap to Scale").accesskit_node().is_disabled());
     let (before, after) = select_and_press_up(&mut h);
     assert_eq!(after, before.iter().map(|p| p + 1).collect::<Vec<_>>());
+}
+
+/// The toggle counts in the toolbar's width: at every editor width the toolbar, from the toggle to
+/// its last control, ends inside the editor, and a click on the toggle works.
+#[test]
+fn the_toggle_and_the_controls_after_it_stay_whole_at_every_editor_width() {
+    for width in [420.0, 560.0, 700.0, 850.0, 1000.0, 1100.0, 1400.0] {
+        let editor = Rect::from_min_size(Pos2::ZERO, vec2(width, 320.0));
+        let setup = |ctx: &egui::Context| {
+            soundcraft_ui_egui::framework::install_headless(ctx);
+            soundcraft_ui_egui::fonts::install(ctx, false);
+        };
+        let mut app = SoundApp::new(soundcraft_engine::demo::demo_engine(), None, Services::default());
+        app.run("edit.select", json!({"tracks": ["Keys"]})).unwrap();
+        app.run("midi.scale", json!({"scale": "major", "root": "C"})).unwrap();
+        let mut h = Harness::builder().with_context_setup(setup).with_size(editor.size()).build_ui_state(
+            move |ui, app: &mut SoundApp| {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(editor), |ui| midi_editor::show(app, ui));
+            },
+            app,
+        );
+        h.run_steps(4);
+        let toggle = h.get_by_label("Snap to Scale").rect();
+        let last = h.get_by_label("Quantize options").rect();
+        for (name, r) in [("toggle", toggle), ("last control", last)] {
+            assert!(editor.contains_rect(r), "{width}: the {name} lies inside the editor: {r:?}");
+        }
+        assert!(!toggle.shrink(0.5).intersects(last.shrink(0.5)));
+        h.get_by_label("Snap to Scale").click();
+        h.run_steps(2);
+        assert!(midi_editor_scale_snap(h.state().engine.session()), "{width}: a click turns snapping on");
+    }
 }

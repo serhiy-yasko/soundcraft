@@ -3365,6 +3365,28 @@ mod tests {
     }
 
     #[test]
+    fn with_snap_to_scale_a_drag_and_its_alt_copy_keep_the_notes_in_the_scale() {
+        for (alt, expected) in [(false, vec![2, 5]), (true, vec![0, 2, 4, 5])] {
+            let mut rig = NoteRig::new();
+            let root = rig.notes()[0];
+            // The drawn note and its third, in the major scale on it.
+            rig.app.run("midi.note_add", json!({"clip": rig.clip, "pitch": root.pitch + 4, "start_ticks": root.start})).unwrap();
+            rig.app.run("midi.scale", json!({"scale": "major", "root": root.pitch % 12})).unwrap();
+            rig.app.run("midi.scale_snap", json!({"on": true})).unwrap();
+            rig.app.midi.selected = vec![0, 1];
+            rig.frame(vec![egui::Event::ModifiersChanged(Modifiers { alt, ..Modifiers::NONE })]);
+            // Three rows up lies between two notes of the scale: the grabbed note goes to the lower.
+            let away = rig.at - vec2(0.0, ROW_H * 3.0);
+            rig.down();
+            rig.frame(vec![egui::Event::PointerMoved(away)]);
+            rig.up(away);
+            let mut above_root: Vec<u8> = rig.notes().iter().map(|n| n.pitch - root.pitch).collect();
+            above_root.sort_unstable();
+            assert_eq!(above_root, expected, "one scale step each (copy: {alt})");
+        }
+    }
+
+    #[test]
     fn a_held_note_ends_when_it_is_deleted_or_the_editor_closes_or_the_session_or_transport_changes() {
         type Act = fn(&mut NoteRig);
         let acts: [(&str, Act); 7] = [
